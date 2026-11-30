@@ -18,6 +18,7 @@ docs/build/
 docs/site/
 
 # Plots and data resulting from running examples as wells as data input files
+scratch.jl
 results/
 Inputs/
 inputs/

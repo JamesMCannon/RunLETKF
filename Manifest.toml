@@ -2,7 +2,7 @@
 
 julia_version = "1.10.10"
 manifest_format = "2.0"
-project_hash = "9b43acdd961d2430ce78ac899fead775049ee832"
+project_hash = "6f1d4b5bf12fd688cca912ff40b28f5424678031"
 
 [[deps.ADTypes]]
 deps = ["PrecompileTools"]
@@ -1459,7 +1459,7 @@ version = "1.2.0"
 
 [[deps.LongwaveModePropagator]]
 deps = ["Dates", "DiffEqCallbacks", "EnumX", "FunctionWrappers", "Interpolations", "JSON", "LinearAlgebra", "ModifiedHankelFunctionsOfOrderOneThird", "OrdinaryDiffEq", "Parameters", "PolynomialRoots", "ProgressLogging", "Romberg", "RootsAndPoles", "StaticArrays"]
-git-tree-sha1 = "352b5da071539ffe1793650969e7f2ec7665ed75"
+git-tree-sha1 = "36645e1eb8dec1ecaf0e37f125c672b752809349"
 repo-rev = "main"
 repo-url = "https://github.com/fgasdia/LongwaveModePropagator.jl"
 uuid = "38c6559a-e0a7-48c6-827d-3f02e2d19cec"
@@ -1597,9 +1597,9 @@ uuid = "b1c65800-dbf0-11e8-0001-4d87e1e07e69"
 version = "1.1.3"
 
 [[deps.ModifiedVLFInversionAlgorithms]]
-deps = ["AxisKeys", "Dates", "Distributions", "GeoStats", "GeoTables", "GeographicLib", "ImageFiltering", "Interpolations", "IntervalSets", "LMPTools", "LibGEOS", "LinearAlgebra", "LongwaveModePropagator", "NLopt", "NonlinearSolve", "ProgressMeter", "Proj", "Random", "ScatteredInterpolation", "StaticArrays", "StaticArraysCore", "Statistics", "StatsBase", "TableTransforms", "UnPack"]
-git-tree-sha1 = "3bcf906f17d47239da70d0b5945358928e12b7ae"
-repo-rev = "LMP_RaP_Update"
+deps = ["AxisKeys", "Dates", "Distributed", "Distributions", "GeoStats", "GeoTables", "GeographicLib", "ImageFiltering", "Interpolations", "IntervalSets", "LMPTools", "LibGEOS", "LinearAlgebra", "Logging", "LongwaveModePropagator", "NLopt", "NonlinearSolve", "ProgressMeter", "Proj", "Random", "ScatteredInterpolation", "StaticArrays", "StaticArraysCore", "Statistics", "StatsBase", "TableTransforms", "UnPack"]
+git-tree-sha1 = "6e3f80fa388cf12ed370e0ebab4c13e9971b84b0"
+repo-rev = "main"
 repo-url = "https://github.com/JamesMCannon/ModifiedVLFInversionAlgorithms.jl"
 uuid = "325dd450-e17c-4c65-9110-778031d3fbdc"
 version = "0.1.1"

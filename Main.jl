@@ -19,10 +19,10 @@ using ModifiedVLFInversionAlgorithms
 
 using Distributed
 
-# DISTRIBUTED=true: NPROCS workers (default 4), PROC_THREADS threads each (default 10), PROC_FLAGS extra Julia flags
+# DISTRIBUTED=true: NPROCS workers (default 20), PROC_THREADS threads each (default 2), PROC_FLAGS extra Julia flags
 if parse(Bool, get(ENV, "DISTRIBUTED", "false"))
-    addprocs(parse(Int, get(ENV, "NPROCS", "4"));
-        exeflags=`--project=$(@__DIR__) --threads=$(get(ENV, "PROC_THREADS", "10")) $(split(get(ENV, "PROC_FLAGS", "")))`)
+    addprocs(parse(Int, get(ENV, "NPROCS", "20"));
+        exeflags=`--project=$(@__DIR__) --threads=$(get(ENV, "PROC_THREADS", "2")) $(split(get(ENV, "PROC_FLAGS", "")))`)
     @everywhere using ModifiedVLFInversionAlgorithms, AxisKeys, StatsBase
 end
 

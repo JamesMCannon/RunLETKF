@@ -166,57 +166,125 @@ function sample_values(A::KeyedArray, n::Int; rng=Random.default_rng())
 end
 
 """
-    observations(name, σobs, datatypes; paths=buildpaths(), rng=reset_rng())
+    epp_time_indices(T, D; nsteps=0) → Vector{Int}
 
-Read simulated LMP field-component outputs (`obsamp`, `obsphase`: path × component
-matrices in LMP `Fields` column order, Z₀H amplitudes in dB re 1 µV/m, phases in
-rad) from JLD2 file `name` and construct the noisy observation KeyedArray for the
-requested observable fields in `datatypes` (canonical order (:amp, :phase, :s2, :s3)):
+Map the `T` samples of a truth file's time axis onto `D` filter epochs.
+
+- `nsteps > 0`: `nsteps` samples at `round(k*T/nsteps)`, `k = 1:nsteps`, each repeated
+  `D ÷ nsteps` times (e.g. `T = D = 10`, `nsteps = 5` → `[2,2,4,4,6,6,8,8,10,10]`).
+- `nsteps == 0`, `T == D`: `1:T`.
+- `nsteps == 0`, `T > D`: `D` samples from `1` to `T` rounded from an even spacing
+  (e.g. `T = 10`, `D = 6` → `[1,3,5,6,8,10]`); see `ramp_subsample`.
+
+A warning is issued when the distinct samples are not evenly spaced.
+"""
+function epp_time_indices(T::Int, D::Int; nsteps::Int=0)
+    if nsteps > 0
+        D % nsteps == 0 || error("EPP_STEPS = $nsteps must divide DATALENGTH = $D")
+        nsteps ≤ T || error("EPP_STEPS = $nsteps exceeds the $T samples in the truth file")
+        base = [round(Int, k * T / nsteps) for k in 1:nsteps]
+        idx = repeat(base; inner=D ÷ nsteps)
+    elseif T == D
+        base = idx = collect(1:T)
+    elseif T > D
+        base = idx = ramp_subsample(T, D)
+    else
+        error("Truth file has $T samples < DATALENGTH = $D; set EPP_STEPS to duplicate samples")
+    end
+
+    length(base) > 1 && !allequal(diff(base)) &&
+        @warn "EPP truth samples are not evenly spaced" samples=base spacing=diff(base)
+    return idx
+end
+
+"""
+    ramp_subsample(T, D) → Vector{Int}
+
+`D` indices into `1:T` (`T > D`) nearest to an even spacing from `1` to `T`, so each
+selected sample lies within half a sample of a linear ramp.
+"""
+ramp_subsample(T::Int, D::Int) = round.(Int, range(1, T; length=D))
+
+"""
+    observation_truth(name, datatypes; paths, nsteps=0) → Dict{Symbol,Matrix{Float64}}
+
+Noiseless `(path × DATALENGTH)` truth for each field in `datatypes`, read from the
+JLD2 file `name` (`obsamp`, `obsphase`: path × component, or path × component × t
+for ramped EPP truth; Z₀H amplitudes in dB re 1 µV/m, phases in rad).
 
 - `:amp`   — Hy amplitude converted to B in dB re 1 pT
 - `:phase` — Hy phase (rad)
 - `:s2`, `:s3` — Cartesian (normalized-Stokes) coordinates of the Hx/Hy ratio via
-  `MVIA.polarization_s2s3` (single source of truth for the sign convention). The
-  Z₀H dB reference cancels in the ratio, so the raw file columns are used directly.
+  `MVIA.polarization_s2s3`. The Z₀H dB reference cancels in the ratio.
 
-Noise is added independently per observable with the per-field σ from `σobs`
-(a NamedTuple with at least the keys in `datatypes`).
-
-NOTE (deliberate approximation): independent per-observable Gaussian noise is
-the short-circuit consistent with the current scalar diagonal R. Channel-level
-(complex phasor) noise generation — which induces the physically correct
-cross-field error correlations and the SNR-dependent (s2, s3) noise scale — is
-deferred to the R-characterization stage.
-
-For every requested field `f`, a noiseless copy is stored under
-`Symbol(f, "_noiseless")`. The truth is time-constant; each `t` slice is an
-independent noise realization.
+A 2-D file is time-constant. A 3-D file is mapped onto the filter epochs by
+`epp_time_indices(size(obsamp, 3), DATALENGTH; nsteps)`.
 """
-function observations(name, σobs::NamedTuple, datatypes::Tuple; paths=buildpaths(), rng=reset_rng())
-
+function observation_truth(name, datatypes; paths, nsteps::Int=0)
     obs_fname = joinpath(@__DIR__, "inputs", basename(name) * ".jld2")
-    f = jldopen(obs_fname, "r")
-    obsamp, obsphase = f["obsamp"], f["obsphase"]
+    obsamp, obsphase, components = jldopen(obs_fname, "r") do f
+        f["obsamp"], f["obsphase"], haskey(f, "components") ? f["components"] : nothing
+    end
 
     npaths = length(paths)
+    size(obsamp, 1) == npaths ||
+        error("$obs_fname has $(size(obsamp, 1)) paths; expected $npaths")
 
-    # Component columns follow the LMP Fields enum → column mapping
-    hy = LongwaveModePropagator.index(Fields.Hy)
-    hx = LongwaveModePropagator.index(Fields.Hx)
+    if isnothing(components)
+        hy = LongwaveModePropagator.index(Fields.Hy)
+        hx = LongwaveModePropagator.index(Fields.Hx)
+    else
+        hy = findfirst(==("Hy"), components)
+        hx = findfirst(==("Hx"), components)
+    end
 
-    truth = Dict{Symbol,Vector{Float64}}()
+    if ndims(obsamp) == 2
+        nsteps > 0 && @warn "EPP_STEPS = $nsteps ignored: $obs_fname has no time axis"
+        obsamp = reshape(obsamp, size(obsamp)..., 1)
+        obsphase = reshape(obsphase, size(obsphase)..., 1)
+        tidx = fill(1, DATALENGTH)
+    else
+        tidx = epp_time_indices(size(obsamp, 3), DATALENGTH; nsteps)
+        @info "EPP truth samples" file=basename(obs_fname) ntruth=size(obsamp, 3) tidx
+    end
+
+    any(isnan, obsamp[:, [hy, hx], unique(tidx)]) &&
+        error("$obs_fname contains NaN at requested samples $(unique(tidx)); the ramp run may be incomplete")
+
+    ahy, phy = obsamp[:, hy, tidx], obsphase[:, hy, tidx]
+    ahx, phx = obsamp[:, hx, tidx], obsphase[:, hx, tidx]
+
+    truth = Dict{Symbol,Matrix{Float64}}()
     if :amp in datatypes
-        truth[:amp] = obsamp[:, hy] .+ MVIA.ZH_DBUVM_TO_B_DBPT  # Z₀Hy dB µV/m → B dB pT
+        truth[:amp] = ahy .+ MVIA.ZH_DBUVM_TO_B_DBPT  # Z₀Hy dB µV/m → B dB pT
     end
     if :phase in datatypes
-        truth[:phase] = obsphase[:, hy]
+        truth[:phase] = phy
     end
     if :s2 in datatypes || :s3 in datatypes
-        s2s3 = MVIA.polarization_s2s3.(obsamp[:, hy], obsphase[:, hy],
-                                       obsamp[:, hx], obsphase[:, hx])
+        s2s3 = MVIA.polarization_s2s3.(ahy, phy, ahx, phx)
         truth[:s2] = getindex.(s2s3, 1)
         truth[:s3] = getindex.(s2s3, 2)
     end
+    return truth
+end
+
+""""
+    observations(name, σobs, datatypes; paths=buildpaths(), rng=reset_rng(), nsteps=0)
+
+Noisy observation KeyedArray `(field × path × t)` for the fields in `datatypes`
+(canonical order (:amp, :phase, :s2, :s3)), built from `observation_truth`.
+`σobs` is either a NamedTuple of per-field σ or a `(field × path)` KeyedArray.
+
+NOTE: independent per-observable Gaussian noise is consistent with the scalar diagonal R. 
+
+For every requested field `f`, a noiseless copy is stored under
+`Symbol(f, "_noiseless")`. Each `t` slice is an independent noise realization,
+including epochs that repeat the same truth sample.
+"""
+function observations(name, σobs::NamedTuple, datatypes::Tuple; paths=buildpaths(), rng=reset_rng(), nsteps::Int=0)
+    truth = observation_truth(name, datatypes; paths, nsteps)
+    npaths = length(paths)
 
     fields = [collect(datatypes); [Symbol(df, "_noiseless") for df in datatypes]]
     data = KeyedArray(Array{Float64,3}(undef, length(fields), npaths, DATALENGTH);
@@ -230,38 +298,16 @@ function observations(name, σobs::NamedTuple, datatypes::Tuple; paths=buildpath
     return data
 end
 
-function observations(name, σobs::KeyedArray, datatypes::Tuple; paths=buildpaths(), rng=reset_rng())
+function observations(name, σobs::KeyedArray, datatypes::Tuple; paths=buildpaths(), rng=reset_rng(), nsteps::Int=0)
+    collect(σobs.path) == MVIA.pathname.(paths) ||
+        error("observations: σobs path axis does not match paths")
 
-    obs_fname = joinpath(@__DIR__, "inputs", basename(name) * ".jld2")
-    f = jldopen(obs_fname, "r")
-    obsamp, obsphase = f["obsamp"], f["obsphase"]
-
+    truth = observation_truth(name, datatypes; paths, nsteps)
     npaths = length(paths)
-
-    # Component columns follow the LMP Fields enum → column mapping
-    hy = LongwaveModePropagator.index(Fields.Hy)
-    hx = LongwaveModePropagator.index(Fields.Hx)
-
-    truth = Dict{Symbol,Vector{Float64}}()
-    if :amp in datatypes
-        truth[:amp] = obsamp[:, hy] .+ MVIA.ZH_DBUVM_TO_B_DBPT  # Z₀Hy dB µV/m → B dB pT
-    end
-    if :phase in datatypes
-        truth[:phase] = obsphase[:, hy]
-    end
-    if :s2 in datatypes || :s3 in datatypes
-        s2s3 = MVIA.polarization_s2s3.(obsamp[:, hy], obsphase[:, hy],
-                                       obsamp[:, hx], obsphase[:, hx])
-        truth[:s2] = getindex.(s2s3, 1)
-        truth[:s3] = getindex.(s2s3, 2)
-    end
 
     fields = [collect(datatypes); [Symbol(df, "_noiseless") for df in datatypes]]
     data = KeyedArray(Array{Float64,3}(undef, length(fields), npaths, DATALENGTH);
         field=fields, path=MVIA.pathname.(paths), t=1:DATALENGTH)
-
-    collect(σobs.path) == MVIA.pathname.(paths) ||
-        error("observations: σobs path axis does not match paths")
 
     for df in datatypes
         data(field=Symbol(df, "_noiseless")) .= truth[df]
@@ -479,6 +525,8 @@ function init_params()
     end
 
     epp = get(ENV, "EPP", "none")
+    epp_steps = parse(Int, get(ENV, "EPP_STEPS", "0"))  # 0: use the truth file's samples directly
+    epp_steps ≥ 0 || error("EPP_STEPS must be ≥ 0; got $epp_steps")
 
     if pathset == "Standard"
         paths = buildpaths()
@@ -569,7 +617,7 @@ function init_params()
     @assert length(h0) == length(hB) == ncells
 
     return(;new_folder, ens_size, ntimes, shuffle_xy, ρ, xy_file, rng, statetypes, datatypes, 
-    timeofday, pathset, dt, epp, paths, datafile, σmodel, σmeas, σframe, σobs, R, pathstep, modelsteps, 
+    timeofday, pathset, dt, epp, epp_steps, paths, datafile, σmodel, σmeas, σframe, σobs, R, pathstep, modelsteps,
     x_grid, y_grid, localization, localization_mask, krig_threshold, itp, σ_h, σ_B, hB, bB, h_off, b_off, estimator_name, h0, b0)
 end
 
@@ -704,6 +752,9 @@ function name_scenario(scenario, parameters)
         scenario = scenario * "_xy_file_$file_t"
         @info "Background Ionosphere from file"
     end
+
+    epp_steps = get(parameters(), :epp_steps, 0)
+    epp_steps > 0 && (scenario = scenario * "_eppsteps$(epp_steps)")
 
     scenario = scenario * "_" * timeofday*"1"*pathset
 

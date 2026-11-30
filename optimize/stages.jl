@@ -28,7 +28,7 @@ stagestats(t) = (; time=t.time, bytes=t.bytes, gctime=t.gctime)
 
 `model_observables(p.itp, z, paths, p.dt; ...)` in its four stages, each timed.
 """
-function staged(p, z, paths; mesh=SAFEMESH, params=lmpparams())
+function staged(p, z, paths; mesh=MVIA.AVIDMESH)
     xv = [vec(z(:h)); vec(z(:b))]
     npts = length(xv) ÷ 2
     hprimes, betas = xv[1:npts], xv[npts+1:end]
@@ -52,7 +52,7 @@ function staged(p, z, paths; mesh=SAFEMESH, params=lmpparams())
     end
 
     SEARCH.n[], SEARCH.time[], SEARCH.bytes[], SEARCH.gctime[] = 0, 0.0, 0, 0.0
-    s3 = @timed LMP.buildrun(s2.value; mesh=TimedMesh(mesh), params)
+    s3 = @timed MVIA.avidrun(s2.value; mesh=TimedMesh(mesh))
     search = (; n=SEARCH.n[], time=SEARCH.time[], bytes=SEARCH.bytes[], gctime=SEARCH.gctime[])
 
     s4 = @timed MVIA._collect_observables(s3.value, paths, p.datatypes; Hunits_pT=true)

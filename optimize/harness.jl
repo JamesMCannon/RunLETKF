@@ -16,20 +16,21 @@ harness_config() = (;
     proc_threads = parse(Int, get(ENV, "H_PROC_THREADS", "10")),
     proc_flags = get(ENV, "H_PROC_FLAGS", ""))
 
+const Row = NamedTuple{(:pid, :thread, :start, :stop), Tuple{Int,Int,Float64,Float64}}
+
 """
-    timed_forward(p, paths, rows, lk, t0) → f
+    timed_forward(p, paths, rows, lk) → f
 
 `f(z)` is the LETKF forward model for one member; each call appends
-`(thread, start, stop)` (s since `t0[]`) to `rows`.
+`(pid, thread, start, stop)` (epoch s) to `rows`.
 """
-function timed_forward(p, paths, rows, lk, t0)
+function timed_forward(p, paths, rows, lk)
     return function (z)
-        tid = threadid()
-        a = time_ns()
+        a = time()
         r = model_observables(p.itp, z.xy_state, paths, p.dt; pathstep=p.pathstep, datatypes=p.datatypes)
-        b = time_ns()
+        b = time()
         lock(lk) do
-            push!(rows, (; thread=tid, start=(a - t0[])/1e9, stop=(b - t0[])/1e9))
+            push!(rows, (; pid=Int(getpid()), thread=threadid(), start=a, stop=b))
         end
         return r
     end
@@ -44,6 +45,8 @@ packages the forward model needs on them.
 function start_workers(c)
     pids = addprocs(c.procs; exeflags=`--project=$ROOT --threads=$(c.proc_threads) $(split(c.proc_flags))`)
     Distributed.remotecall_eval(Main, pids, :(using ModifiedVLFInversionAlgorithms, AxisKeys, StatsBase))
+    # Per-member timings on each worker, fetched after each call.
+    Distributed.remotecall_eval(Main, pids, :(const HROWS = $Row[]; const HLOCK = ReentrantLock()))
     return pids
 end
 
@@ -67,17 +70,12 @@ function measure_procs(f, pids)
         maxrss=Sys.maxrss() + sum(w -> remotecall_fetch(Sys.maxrss, w), pids), value=t.value)
 end
 
-function summarize(k, m, rows)
-    if isempty(rows)
-        @printf("call %d: wall %.1f s, GC per worker mean %.1f s (%.1f%%) max %.1f s, %.1f GiB, pauses %d, full %d, maxrss %.1f GiB\n",
-            k, m.wall, m.gctime, 100m.gctime/m.wall, m.gcmax, m.bytes/2^30, m.pauses, m.full, m.maxrss/2^30)
-        return
-    end
+function summarize(k, m, rows, nslots)
     d = [r.stop - r.start for r in rows]
-    busy = sum(d) / (nthreads() * m.wall)
-    @printf("call %d: wall %.1f s, GC %.1f s (%.1f%%), %.1f GiB, pauses %d, full %d, maxrss %.1f GiB; member s min/med/max %.1f/%.1f/%.1f, busy %.1f%%\n",
-        k, m.wall, m.gctime, 100m.gctime/m.wall, m.bytes/2^30, m.pauses, m.full, m.maxrss/2^30,
-        minimum(d), median(d), maximum(d), 100busy)
+    busy = sum(d) / (nslots * m.wall)
+    @printf("call %d: wall %.1f s, GC %s%.1f s (%.1f%%), %.1f GiB, pauses %d, full %d, maxrss %.1f GiB; %d members, s min/med/max %.1f/%.1f/%.1f, busy %.1f%% of %d threads\n",
+        k, m.wall, haskey(m, :gcmax) ? "per worker mean " : "", m.gctime, 100m.gctime/m.wall, m.bytes/2^30, m.pauses,
+        m.full, m.maxrss/2^30, length(d), minimum(d), median(d), maximum(d), 100busy, nslots)
 end
 
 """
@@ -127,16 +125,28 @@ function main()
 
     x = (; xy_state = xy(t=c.t)[ens=members])
     paths = selectpaths(p.paths, c.pathset)
-    rows = NamedTuple{(:thread, :start, :stop), Tuple{Int,Float64,Float64}}[]
+    rows = Row[]
     lk = ReentrantLock()
-    t0 = Ref(time_ns())
+    nslots = pids === nothing ? nthreads() : c.procs * c.proc_threads
 
-    # Each process runs the F1r search with its fixed settings (numtasks 1 per region).
+    # Each process runs the production search with its fixed settings (numtasks 1 per region).
     function forward(pths)
-        pids === nothing && return timed_forward(p, pths, rows, lk, t0)
+        pids === nothing && return timed_forward(p, pths, rows, lk)
         itp, dt, pathstep, datatypes = p.itp, p.dt, p.pathstep, p.datatypes
-        return z -> model_observables(itp, z.xy_state, pths, dt; pathstep, datatypes)
+        return function (z)
+            a = time()
+            r = model_observables(itp, z.xy_state, pths, dt; pathstep, datatypes)
+            b = time()
+            lock(Main.HLOCK) do
+                push!(Main.HROWS, (; pid=Int(getpid()), thread=Threads.threadid(), start=a, stop=b))
+            end
+            return r
+        end
     end
+    clearrows() = pids === nothing ? empty!(rows) :
+        foreach(w -> remotecall_wait(() -> empty!(Main.HROWS), w), pids)
+    fetchrows() = pids === nothing ? copy(rows) :
+        reduce(vcat, [remotecall_fetch(() -> copy(Main.HROWS), w) for w in pids])
 
     wpaths = selectpaths(p.paths, "warm")
     nw = pids === nothing ? 1 : length(pids)
@@ -154,19 +164,19 @@ function main()
     end
 
     f = forward(paths)
-    results, timelines, yms = NamedTuple[], Vector{eltype(rows)}[], KeyedArray[]
+    results, timelines, yms = NamedTuple[], Vector{Row}[], KeyedArray[]
     for k in 1:c.calls
         ym = newym(p.datatypes, paths, members)
-        empty!(rows)
-        t0[] = time_ns()
+        clearrows()
         ta = time()
         m = pids === nothing ? measure(() -> ensemble_model!(ym, f, x); mark=c.gclog ? "call $k" : "") :
             measure_procs(() -> ensemble_model!(ym, f, x; pids), pids)
         tb = time()
-        summarize(k, m, rows)
+        tl = [(; r.pid, r.thread, start=r.start - ta, stop=r.stop - ta) for r in fetchrows()]
+        summarize(k, m, tl, nslots)
         push!(results, (; k, m.wall, m.gctime, gcmax=get(m, :gcmax, m.gctime), m.bytes, m.pauses, m.full,
             m.maxrss, t_start=ta, t_end=tb))
-        push!(timelines, copy(rows))
+        push!(timelines, tl)
         push!(yms, ym)
     end
 

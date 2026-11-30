@@ -4,6 +4,7 @@
 #   bash optimize/submit_h3.sh          waves 1 and 2 on u7-20 to u7-23, M3/M4 after wave 2 on u7-20
 #   bash optimize/submit_h3.sh wave3    second runs of 1×40, 8×5 and 20×2, each on a different node from
 #                                       its wave-1 run, plus a third plain 4×10
+#   bash optimize/submit_h3.sh 40x1     one 40×1 run on whichever lair node frees first (u7-19 excluded)
 # Each submission ends with h3/analysis.txt (optimize/compare_h3.jl over every run so far).
 set -euo pipefail
 PROJ=/projects/jaca8590/Julia/Optimize_LETKF/RunLETKF
@@ -30,13 +31,18 @@ case ${1:-waves12} in
               "$N-23 w3:L8x5"
               "$N-20 w3:L20x2"
               "$N-22 w3:L4x10") ;;
-    *) echo "usage: submit_h3.sh [wave3]"; exit 1 ;;
+    40x1)
+        [ -d h3/w1 ] || { echo "no h3/w1: run waves 1 and 2 first"; exit 1; }
+        [ -e h3/w4 ] && { echo "h3/w4 exists"; exit 1; }
+        PLAN=("any w4:L40x1") ;;
+    *) echo "usage: submit_h3.sh [wave3 | 40x1]"; exit 1 ;;
 esac
 
 ids=()
 for entry in "${PLAN[@]}"; do
     read -r node items <<< "$entry"
-    id=$(command sbatch --parsable --nodelist=$node --export=ALL optimize/h3.sh $items)
+    where=(); [ "$node" = any ] || where=(--nodelist=$node)
+    id=$(command sbatch --parsable ${where[@]+"${where[@]}"} --export=ALL optimize/h3.sh $items)
     echo "$node: $items -> job $id"
     ids+=($id)
 done

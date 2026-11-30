@@ -10,7 +10,7 @@
 #SBATCH --output=/scratch/alpine/jaca8590/Julia/Optimize_LETKF/logs/%x_%j.out
 
 # H3 runs on one node, in order: each argument is <wave>:<config>. Configs: L1x40g40 (40 threads,
-# --gcthreads=40), L4x10, L4x10g10 (workers --gcthreads=10), L8x5, L20x2, M34 (one member: stages, allocations).
+# --gcthreads=40), L4x10, L4x10g10 (workers --gcthreads=10), L8x5, L20x2, L40x1, M34 (one member: stages, allocations).
 # 100 members of H1's state at t = 1, bench4 paths, one timed call. Results in h3/<wave>/<config>_<node>.
 set -euo pipefail
 [ $# -gt 0 ] || { echo "usage: h3.sh <wave>:<config> ..."; exit 1; }
@@ -34,6 +34,7 @@ for item in "$@"; do
         L4x10g10) H_OUT=$out H_PROCS=4 H_PROC_THREADS=10 H_PROC_FLAGS="--gcthreads=10" jl "$W $CFG" 1 optimize/harness.jl || echo "$CFG failed" ;;
         L8x5)     H_OUT=$out H_PROCS=8 H_PROC_THREADS=5 jl "$W $CFG" 1 optimize/harness.jl || echo "$CFG failed" ;;
         L20x2)    H_OUT=$out H_PROCS=20 H_PROC_THREADS=2 jl "$W $CFG" 1 optimize/harness.jl || echo "$CFG failed" ;;
+        L40x1)    H_OUT=$out H_PROCS=40 H_PROC_THREADS=1 jl "$W $CFG" 1 optimize/harness.jl || echo "$CFG failed" ;;
         M34)
             S_MEMBER=1 S_OUT=h3/M3 jl M3 1 optimize/stages.jl || echo "M3 failed"
             S_MEMBER=1 A_PATHSET=warm A_RATE=0.001 A_OUT=h3/M4 jl M4 1 optimize/allocs.jl || echo "M4 failed" ;;

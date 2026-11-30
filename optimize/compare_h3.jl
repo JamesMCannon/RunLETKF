@@ -47,7 +47,7 @@ function report()
     isempty(base) && return
     b = mean(base)
     println("\nagainst 4×10 (mean of $(length(base)) runs, $(round(b; digits=1)) s): ratio > 1 means faster than 4×10")
-    for cfg in ("L1x40g40", "L8x5", "L20x2", "L4x10g10")
+    for cfg in ("L1x40g40", "L8x5", "L20x2", "L40x1", "L4x10g10")
         w = walls(cfg)
         isempty(w) && continue
         @printf("  %-9s runs %d, mean %.1f s, speedup %.3f (runs: %s)\n", cfg, length(w), mean(w), b/mean(w),

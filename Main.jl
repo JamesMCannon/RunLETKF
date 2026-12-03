@@ -43,10 +43,13 @@ const MIN_H = 55
 const MAX_H = 90
 
 # Sets size of simulated data - effectively sets the maximum number of filter iterations.
-const DATALENGTH = 10
+const DATALENGTH = parse(Int, get(ENV, "DATALENGTH", "10"))
+DATALENGTH > 0 || error("DATALENGTH must be > 0; got $DATALENGTH")
 
 ### Set Common parameters
 params = init_params()
+params.ntimes ≤ DATALENGTH ||
+    error("ITRS = $(params.ntimes) exceeds DATALENGTH = $DATALENGTH")
 do_rx = parse(Bool, get(ENV, "DO_RX", "false"))
 do_tx = parse(Bool, get(ENV, "DO_TX", "false"))
 if do_rx

@@ -756,6 +756,8 @@ function name_scenario(scenario, parameters)
     epp_steps = get(parameters(), :epp_steps, 0)
     epp_steps > 0 && (scenario = scenario * "_eppsteps$(epp_steps)")
 
+    DATALENGTH != 10 && (scenario = scenario * "_dl$(DATALENGTH)")
+
     scenario = scenario * "_" * timeofday*"1"*pathset
 
     if localization_mask == "KRIGING"
